@@ -37,7 +37,7 @@ jobs:
       version: {% raw %}${{ steps.cut-patch.outputs.version }}{% endraw %}
       tag: {% raw %}${{ steps.cut-patch.outputs.tag }}{% endraw %}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: p6m-actions/dotnet-setup@v1
 
       - name: Cut Version
@@ -86,14 +86,14 @@ jobs:
       matrix:
         include: {% raw %}${{ fromJSON(needs.platforms.outputs.matrix) }}{% endraw %}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Login to Artifactory Container Registry
         if: github.ref_name == 'main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: {% raw %}${{ vars.P6M_ARTIFACTORY_HOSTNAME }}{% endraw %}
           username: {% raw %}${{ secrets.P6M_ARTIFACTORY_USERNAME }}{% endraw %}
@@ -103,7 +103,7 @@ jobs:
       # publish job assembles the digests into one multi-arch manifest under the version tag.
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: .platform/docker/prd/Dockerfile
@@ -118,7 +118,7 @@ jobs:
 
       - name: Upload digest
         if: github.ref_name == 'main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: digests-{% raw %}${{ matrix.arch }}{% endraw %}
           path: {% raw %}${{ runner.temp }}{% endraw %}/digests/*
@@ -131,14 +131,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: {% raw %}${{ runner.temp }}{% endraw %}/digests
           pattern: digests-*
           merge-multiple: true
 
       - name: Login to Artifactory Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: {% raw %}${{ vars.P6M_ARTIFACTORY_HOSTNAME }}{% endraw %}
           username: {% raw %}${{ secrets.P6M_ARTIFACTORY_USERNAME }}{% endraw %}
