@@ -57,10 +57,10 @@ prova.test("both workflows pass actionlint, shellcheck included", {
   covers = { D .. "actionlint-clean" }, requires = { "docker" },
 }, function(t)
   local root = t:use(rendered).path
-  -- actionlint 1.7.7 in its own image, which carries shellcheck. Paths are passed explicitly:
-  -- the render is not a git repository, so actionlint can't discover the workflows itself.
+  -- actionlint 1.7.7 in its own image, which carries shellcheck, pinned to its digest. Paths are
+  -- passed explicitly: the render is not a git repository, so actionlint can't discover them.
   local r = shell.run({ "docker", "run", "--rm", "-v", root .. ":/repo", "-w", "/repo",
-    "rhysd/actionlint:1.7.7", "-color=false", WORKFLOWS[1], WORKFLOWS[2] })
+    "rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9", "-color=false", WORKFLOWS[1], WORKFLOWS[2] })
   t:expect(r.code, r.stdout .. r.stderr):equals(0)
 end)
 
