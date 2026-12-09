@@ -149,8 +149,9 @@ jobs:
         run: |
           REPO="{% raw %}${{ vars.P6M_ARTIFACTORY_HOSTNAME }}/${{ vars.P6M_ARTIFACTORY_PROJECT }}-docker-local/applications/${{ env.IMAGE_NAME }}{% endraw %}"
           TAG="{% raw %}${{ needs.build.outputs.tag }}{% endraw %}"
-          SOURCES=$(cat "$RUNNER_TEMP"/digests/digest-*.txt | xargs -n1 printf "${REPO}@%s ")
-          docker buildx imagetools create -t "${REPO}:${TAG}" ${SOURCES}
+          # One source per platform digest, as an array, so each is passed as its own argument.
+          mapfile -t SOURCES < <(cat "$RUNNER_TEMP"/digests/digest-*.txt | xargs -n1 printf "${REPO}@%s\n")
+          docker buildx imagetools create -t "${REPO}:${TAG}" "${SOURCES[@]}"
           # The manifest list's digest IS the sha256 of its canonical bytes — computed from
           # --raw rather than a Go-template --format, whose double-brace syntax reads as an
           # unrendered template marker to both ATL and the standards suite.

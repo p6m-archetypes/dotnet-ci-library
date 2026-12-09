@@ -1,0 +1,120 @@
+--- Proofs for the workflows dotnet-ci-library renders (docs/design/workflows.md).
+---
+--- Each test reads a render of THIS checkout (archetype.lua renders the library standalone), so a
+--- change is checked before the library's `v1` tag moves to every .NET service archetype.
+
+local D = "docs/design/workflows.md#"
+local WORKFLOWS = { ".github/workflows/build.yaml", ".github/workflows/promote.yaml" }
+
+local rendered = prova.fixture("dotnet-ci:render", Scope.File, function(ctx)
+  return archetect.render{
+    source = ".",
+    answers = { ["project-name"] = "example-service" },
+    defaults = true,
+    destination = ctx:tempdir("dotnet-ci-render"),
+  }
+end)
+
+-- Every step that calls an action, across both workflows: { file, job, uses, with }.
+local function steps(root)
+  local out = {}
+  for _, rel in ipairs(WORKFLOWS) do
+    local wf = yaml.decode(fs.read(root .. "/" .. rel))
+    for job_name, job in pairs(wf.jobs or {}) do
+      for _, step in ipairs(job.steps or {}) do
+        if step.uses then
+          out[#out + 1] = { file = rel, job = job_name, uses = step.uses, with = step.with or {} }
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.file .. a.job .. a.uses < b.file .. b.job .. b.uses end)
+  return out
+end
+
+prova.test("renders exactly the build and promote workflows", { covers = { D .. "renders-two-workflows" } },
+  function(t)
+    local root = t:use(rendered).path
+    local files = {}
+    for _, p in ipairs(fs.glob(root, "**/*")) do
+      -- The glob matches directories too; only a file reads.
+      if pcall(fs.read, p) then files[#files + 1] = p:sub(#root + 2) end
+    end
+    table.sort(files)
+    t:expect(files):equals(WORKFLOWS)
+
+    local build = fs.read(root .. "/.github/workflows/build.yaml")
+    t:expect(build, "IMAGE_NAME"):contains("IMAGE_NAME: example-service")
+    t:expect(build, "APPLICATION_NAME"):contains("APPLICATION_NAME: example-service")
+    for _, rel in ipairs(WORKFLOWS) do
+      local text = fs.read(root .. "/" .. rel)
+      t:expect(text, rel .. " has no surviving template marker"):never():contains("{%")
+      t:expect(text, rel .. " has no surviving raw marker"):never():contains("endraw")
+    end
+  end)
+
+prova.test("both workflows pass actionlint, shellcheck included", {
+  covers = { D .. "actionlint-clean" }, requires = { "docker" },
+}, function(t)
+  local root = t:use(rendered).path
+  -- actionlint 1.7.7 in its own image, which carries shellcheck. Paths are passed explicitly:
+  -- the render is not a git repository, so actionlint can't discover the workflows itself.
+  local r = shell.run({ "docker", "run", "--rm", "-v", root .. ":/repo", "-w", "/repo",
+    "rhysd/actionlint:1.7.7", "-color=false", WORKFLOWS[1], WORKFLOWS[2] })
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+end)
+
+prova.test("every action is pinned to a major-version tag", { covers = { D .. "actions-on-major-tags" } },
+  function(t)
+    local all = steps(t:use(rendered).path)
+    t:expect(#all > 0, "the workflows call actions"):is_true()
+    for _, s in ipairs(all) do
+      t:expect(s.uses, s.file .. " " .. s.job):matches("^[%w_.-]+/[%w_.-]+@v%d+$")
+    end
+  end)
+
+prova.test("GitHub's own actions are on their Node 24 majors", { covers = { D .. "node24-majors" } },
+  function(t)
+    local floor = { ["actions/checkout"] = 5, ["actions/upload-artifact"] = 6, ["actions/download-artifact"] = 7 }
+    local seen = {}
+    for _, s in ipairs(steps(t:use(rendered).path)) do
+      local name, major = s.uses:match("^([^@]+)@v(%d+)$")
+      if name and floor[name] then
+        seen[name] = true
+        t:expect(tonumber(major) >= floor[name], s.uses .. " is at least v" .. floor[name]):is_true()
+      end
+    end
+    for name in pairs(floor) do t:expect(seen[name], name .. " is called"):is_true() end
+  end)
+
+-- An action's declared inputs at a tag, read from its action.yml (or action.yaml) on GitHub.
+local manifests = {}
+local function action_inputs(uses)
+  if manifests[uses] then return manifests[uses] end
+  local repo, ref = uses:match("^([^@]+)@(.+)$")
+  for _, name in ipairs({ "action.yml", "action.yaml" }) do
+    local res = http.get("https://raw.githubusercontent.com/" .. repo .. "/" .. ref .. "/" .. name)
+    if res.status == 200 then
+      manifests[uses] = (yaml.decode(res.body) or {}).inputs or {}
+      return manifests[uses]
+    end
+  end
+  error("no action.yml for " .. uses, 0)
+end
+
+prova.test("every input passed is one the action declares, and every required one is passed", {
+  covers = { D .. "inputs-match-actions" },
+}, function(t)
+  for _, s in ipairs(steps(t:use(rendered).path)) do
+    local declared = action_inputs(s.uses)
+    local where = s.file .. " " .. s.job .. " " .. s.uses
+    for key in pairs(s.with) do
+      t:expect(declared[key] ~= nil, where .. " declares input `" .. key .. "`"):is_true()
+    end
+    for key, spec in pairs(declared) do
+      if type(spec) == "table" and spec.required == true and spec.default == nil then
+        t:expect(s.with[key] ~= nil, where .. " is passed required input `" .. key .. "`"):is_true()
+      end
+    end
+  end
+end)
