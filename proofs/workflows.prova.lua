@@ -44,8 +44,14 @@ prova.test("renders exactly the build and promote workflows", { covers = { D .. 
     t:expect(files):equals(WORKFLOWS)
 
     local build = fs.read(root .. "/.github/workflows/build.yaml")
-    t:expect(build, "IMAGE_NAME"):contains("IMAGE_NAME: example-service")
-    t:expect(build, "APPLICATION_NAME"):contains("APPLICATION_NAME: example-service")
+    t:expect(build, "IMAGE_NAME"):contains("IMAGE_NAME: example-service\n")
+    t:expect(build, "APPLICATION_NAME"):contains("APPLICATION_NAME: example-service\n")
+    -- promote.yaml fills the same two names from project-name. The template-marker loop below
+    -- can't catch a broken one, since it skips `{{` for GitHub's `${{`. Each name is matched to the
+    -- end of its line, so a suffixed name (example-service-x) doesn't pass as a prefix.
+    local promote = fs.read(root .. "/.github/workflows/promote.yaml")
+    t:expect(promote, "promote IMAGE_NAME"):contains("IMAGE_NAME: example-service\n")
+    t:expect(promote, "promote APPLICATION_NAME"):contains("APPLICATION_NAME: example-service\n")
     for _, rel in ipairs(WORKFLOWS) do
       local text = fs.read(root .. "/" .. rel)
       t:expect(text, rel .. " has no surviving template marker"):never():contains("{%")
