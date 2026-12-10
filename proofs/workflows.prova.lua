@@ -118,3 +118,57 @@ prova.test("every input passed is one the action declares, and every required on
     end
   end
 end)
+
+-- Runs the rendered manifest step's script as the runner does (bash -eo pipefail), with `docker`
+-- stubbed to record its calls and `${{ }}` expressions replaced by fixed values. mapfile and
+-- `wait $!` on a process substitution need bash 4.4 or later.
+local STUB_DOCKER = [[#!/bin/sh
+echo "$*" >> "$CALLS"
+[ "$3" = inspect ] && echo '{}'
+exit 0
+]]
+
+local function manifest_step(t, digests, label)
+  local root = t:use(rendered).path
+  local wf = yaml.decode(fs.read(root .. "/.github/workflows/build.yaml"))
+  local script
+  for _, job in pairs(wf.jobs or {}) do
+    for _, step in ipairs(job.steps or {}) do
+      if step.id == "manifest" then script = step.run end
+    end
+  end
+  t:expect(script, "build.yaml has a step with id `manifest`"):never():is_nil()
+  script = script:gsub("%${{[^}]*}}", "x")
+
+  local dir = t:tempdir(label)
+  local temp, bin = dir .. "/runner", dir .. "/bin"
+  fs.mkdir(temp .. "/digests")
+  fs.mkdir(bin)
+  fs.write(bin .. "/docker", STUB_DOCKER)
+  shell.run({ "chmod", "+x", bin .. "/docker" }, { check = true })
+  for i, d in ipairs(digests) do fs.write(temp .. "/digests/digest-" .. i .. ".txt", d .. "\n") end
+  fs.write(dir .. "/step.sh", script)
+  fs.write(dir .. "/calls", "")
+  fs.write(dir .. "/output", "")
+  local r = shell.run({ "bash", "--noprofile", "--norc", "-eo", "pipefail", dir .. "/step.sh" }, {
+    env = { PATH = bin .. ":" .. os.getenv("PATH"), RUNNER_TEMP = temp, CALLS = dir .. "/calls",
+      GITHUB_OUTPUT = dir .. "/output" },
+  })
+  return r, fs.read(dir .. "/calls")
+end
+
+prova.test("the manifest takes every platform digest, and fails without them", {
+  covers = { D .. "manifest-needs-every-digest" },
+}, function(t)
+  local v = shell.run({ "bash", "-c", "echo ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" })
+  t:expect(tonumber(v.stdout) >= 44, "bash 4.4 or later on PATH (got " .. v.stdout .. ")"):is_true()
+
+  local ok, calls = manifest_step(t, { "sha256:aaa", "sha256:bbb" }, "two")
+  t:expect(ok.code, ok.stdout .. ok.stderr):equals(0)
+  local repo = "x/x-docker-local/applications/x"
+  t:expect(calls):contains("imagetools create -t " .. repo .. ":x " .. repo .. "@sha256:aaa " .. repo .. "@sha256:bbb\n")
+
+  local missing, none = manifest_step(t, {}, "none")
+  t:expect(missing.code, "no digest files fails the step"):never():equals(0)
+  t:expect(none, "no manifest is created"):never():contains("imagetools create")
+end)

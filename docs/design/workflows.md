@@ -38,3 +38,10 @@ fails.
 Every input a step passes in `with:` is one the action declares in its `action.yml` at the tag
 the step pins, and every input the action marks required with no default is passed. An action that
 renames or removes an input fails this check before a generated service's build does.
+
+## The multi-arch manifest
+
+<!-- claim: manifest-needs-every-digest -->
+The build's `Assemble the multi-arch manifest` step makes one source per platform digest file the
+image jobs uploaded, and fails before it creates a manifest when it can't read those files. A
+missing digest never publishes a manifest with fewer platforms, or none, under the version tag.

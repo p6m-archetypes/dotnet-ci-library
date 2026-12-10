@@ -151,6 +151,9 @@ jobs:
           TAG="{% raw %}${{ needs.build.outputs.tag }}{% endraw %}"
           # One source per platform digest, as an array, so each is passed as its own argument.
           mapfile -t SOURCES < <(cat "$RUNNER_TEMP"/digests/digest-*.txt | xargs -n1 printf "${REPO}@%s\n")
+          # A process substitution's exit status is ignored; wait $! reads it (bash 4.4+), so a
+          # missing digest file fails the step instead of making a manifest with fewer platforms.
+          wait $!
           docker buildx imagetools create -t "${REPO}:${TAG}" "${SOURCES[@]}"
           # The manifest list's digest IS the sha256 of its canonical bytes — computed from
           # --raw rather than a Go-template --format, whose double-brace syntax reads as an
