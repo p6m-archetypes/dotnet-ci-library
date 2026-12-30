@@ -65,7 +65,10 @@ prova.test("both workflows pass actionlint, shellcheck included", {
   local root = t:use(rendered).path
   -- actionlint 1.7.7 in its own image, which carries shellcheck, pinned to its digest. Paths are
   -- passed explicitly: the render is not a git repository, so actionlint can't discover them.
-  local r = shell.run({ "docker", "run", "--rm", "-v", root .. ":/repo", "-w", "/repo",
+  -- The image runs as its own `guest` user, and Prova's tempdir is owner-only (0700), so the
+  -- container runs as this user instead, or it can't read the render on a Linux runner.
+  local id = shell.run({ "id", "-u" }).stdout:gsub("%s+", "") .. ":" .. shell.run({ "id", "-g" }).stdout:gsub("%s+", "")
+  local r = shell.run({ "docker", "run", "--rm", "--user", id, "-v", root .. ":/repo", "-w", "/repo",
     "rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9", "-color=false", WORKFLOWS[1], WORKFLOWS[2] })
   t:expect(r.code, r.stdout .. r.stderr):equals(0)
 end)
